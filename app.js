@@ -1548,9 +1548,11 @@ if (typeof applyAdminPersistence === 'function') applyAdminPersistence();
             dayData = wordsData[currentLevel]["week" + week][String(localDay)];
         }
 
-        if (!dayData || (startDay && currentDay >= startDay + 3)) {
+      const unlockedNow = parseInt(localStorage.getItem(`trigger_unlocked_day_${currentLevel}`), 10) || 1;
+        const overDailyLimit = startDay && currentDay >= startDay + 3 && currentDay <= unlockedNow;
+        if (!dayData || overDailyLimit) {
             clearStudyCheckpoint();
-            if (startDay && currentDay >= startDay + 3) {
+            if (overDailyLimit) {
                 showSystemMessage(`뇌의 휴식이 필요합니다! 🧠<br>하루 최대 3일치까지만 학습 가능합니다.<br>내일 이어서 완주해 볼까요?`);
             } else {
                 showSystemMessage(`Day ${currentDay} 데이터를<br>불러올 수 없습니다.`);
@@ -2173,6 +2175,21 @@ async function syncDailySessionToServer(level, dayNum, accuracy, sessionNumber) 
     }
 }
 
+function rememberPickedStudyDay(level, dayNum) {
+    const key = 'trigger_picked_days_' + level;
+    let list = [];
+    try {
+        list = JSON.parse(localStorage.getItem(key) || '[]');
+    } catch (e) {
+        list = [];
+    }
+    if (!Array.isArray(list)) list = [];
+    const n = parseInt(dayNum, 10);
+    if (!n || list.indexOf(n) >= 0) return;
+    list.push(n);
+    localStorage.setItem(key, JSON.stringify(list));
+}
+
 function finishSession(didTest = true) {
     clearStudyCheckpoint();
     let currentSessionRaw = localStorage.getItem(`trigger_session_${currentLevel}`) || '1';
@@ -2306,11 +2323,19 @@ function finishSession(didTest = true) {
         const startDay = parseInt(localStorage.getItem(startDayKey)) || unlocked;
         const nextDay = currentDay + 1;
 
-        let newUnlocked = Math.max(unlocked, nextDay);
-        if (unlocked === currentDay && unlocked < startDay + 3) {
-            newUnlocked = Math.max(newUnlocked, unlocked + 1);
+        const jumpedAhead = currentDay > unlocked;
+        const restudy = currentDay < unlocked;
+        let newUnlocked = unlocked;
+        if (!jumpedAhead && !restudy) {
+            newUnlocked = Math.max(unlocked, nextDay);
+            if (unlocked === currentDay && unlocked < startDay + 3) {
+                newUnlocked = Math.max(newUnlocked, unlocked + 1);
+            }
+            localStorage.setItem(`trigger_unlocked_day_${currentLevel}`, newUnlocked);
+        } else if (jumpedAhead) {
+            rememberPickedStudyDay(currentLevel, currentDay);
+            localStorage.setItem(`trigger_voca_local_authority_${currentLevel}`, '1');
         }
-        localStorage.setItem(`trigger_unlocked_day_${currentLevel}`, newUnlocked);
         
         stats[currentDay].accuracy = accuracy;
         try {
@@ -2324,14 +2349,18 @@ function finishSession(didTest = true) {
         localStorage.setItem(`trigger_stats_${currentLevel}`, JSON.stringify(stats));
 
         clearSmartStudyDayState(currentLevel, currentDay);
-        localStorage.setItem(`trigger_current_day_${currentLevel}`, currentDay + 1);
+        if (restudy) {
+            localStorage.setItem(`trigger_current_day_${currentLevel}`, String(unlocked));
+        } else if (!jumpedAhead) {
+            localStorage.setItem(`trigger_current_day_${currentLevel}`, currentDay + 1);
+        }
         localStorage.setItem(`trigger_session_${currentLevel}`, '1');
 
-        if (currentDay === vocaTotalDays(currentLevel) && typeof markVocaCoursePass === 'function') {
+        if (!jumpedAhead && !restudy && currentDay === vocaTotalDays(currentLevel) && typeof markVocaCoursePass === 'function') {
             markVocaCoursePass(currentLevel, currentDay);
         }
 
-        if ((currentSessionRaw === String(DAILY_CYCLE_COUNT) || currentSessionRaw === 'final' || (isReviewDay && currentSessionRaw === '2')) && accuracy >= 80) {
+        if (!jumpedAhead && !restudy && (currentSessionRaw === String(DAILY_CYCLE_COUNT) || currentSessionRaw === 'final' || (isReviewDay && currentSessionRaw === '2')) && accuracy >= 80) {
             if (currentDay === vocaTotalDays(currentLevel)) {
                 const giftSection = document.getElementById('final-gift-section');
                 if (giftSection) {
@@ -2350,7 +2379,9 @@ function finishSession(didTest = true) {
         let creditEarnedHtml = '';
         if (accuracy >= 80 && typeof TriggerCredit !== 'undefined') {
             const dailyResult = TriggerCredit.earnDailyComplete(currentLevel, currentDay, accuracy);
-            const weekResult = TriggerCredit.tryWeekBonus(currentLevel, currentDay);
+            const weekResult = (!jumpedAhead && !restudy)
+                ? TriggerCredit.tryWeekBonus(currentLevel, currentDay)
+                : { total: 0, week: 0 };
             creditEarnedHtml = TriggerCredit.formatEarnedHtml(dailyResult, weekResult);
         }
         console.log(DAILY_SESSION_LOG, 'finishSession Day 완료 → syncDailySessionToServer 호출 직전', {

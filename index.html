@@ -873,6 +873,11 @@
 
             <div class="card routine-section" style="position:relative;">
                 <div style="font-size: 1.2rem; font-weight: 700; margin-bottom: 10px;">📅 10주 완성 도전하기</div>
+                <div style="display:flex; gap:8px; align-items:center; margin-bottom:6px;">
+                    <input type="number" id="jump-day-input" min="1" max="70" inputmode="numeric" placeholder="Day" aria-label="학습할 Day 번호" style="width:88px; padding:10px; background:#111; border:1px solid #444; color:#fff; border-radius:8px;">
+                    <button type="button" onclick="jumpToChosenDayFromInput()" style="flex:1; padding:10px 12px; background:rgba(0,243,255,0.12); border:1px solid var(--neon-blue); color:#fff; border-radius:8px; font-weight:bold; cursor:pointer;">이 Day만 학습</button>
+                </div>
+                <p style="color:#888; font-size:0.78rem; margin:0 0 12px; line-height:1.45;">앞 Day를 끝내지 않아도 됩니다. 건너뛴 Day는 완료로 기록되지 않습니다.</p>
                 <div id="course-restart-banner" style="display:none; text-align:center; padding:14px 12px; margin-bottom:12px; border-radius:10px; background:rgba(0,243,255,0.08); border:1px solid var(--neon-blue);">
                     <p id="course-restart-banner-label" style="color:#ddd; font-size:0.88rem; margin:0 0 10px; line-height:1.45;">70일 코스를 모두 클리어했습니다.</p>
                     <button type="button" id="btn-restart-voca-day1-top" onclick="confirmRestartVocaCourseFromDay1()" style="width:100%; padding:14px; background:rgba(0,243,255,0.15); border:1px solid var(--neon-blue); color:#fff; border-radius:8px; font-weight:bold; cursor:pointer; font-size:0.95rem;">
@@ -1627,6 +1632,51 @@
             alert('🏆 70일 완주 축하 화면으로 이동합니다.');
             window.location.href = 'index.html?tab=voca'; 
         };
+
+        function readPickedStudyDays(level) {
+            try {
+                const list = JSON.parse(localStorage.getItem('trigger_picked_days_' + level) || '[]');
+                return Array.isArray(list) ? list.map(function (n) { return parseInt(n, 10); }) : [];
+            } catch (e) {
+                return [];
+            }
+        }
+
+        function jumpToChosenDayFromInput() {
+            const input = document.getElementById('jump-day-input');
+            jumpToChosenDay(input ? input.value : '');
+        }
+
+        function jumpToChosenDay(day) {
+            const lvl = localStorage.getItem('trigger_level') || 'middle';
+            const total = typeof vocaTotalDaysForLevel === 'function' ? vocaTotalDaysForLevel(lvl) : 70;
+            const n = parseInt(day, 10);
+            if (!n || n < 1 || (total >= 1 && n > total)) {
+                alert('Day 번호를 확인해 주세요. (1~' + (total || 1) + ')');
+                return;
+            }
+            const unlocked = parseInt(localStorage.getItem('trigger_unlocked_day_' + lvl), 10) || 1;
+            const current = parseInt(localStorage.getItem('trigger_current_day_' + lvl), 10) || 1;
+            if (n === current) {
+                startDayStudy(n);
+                return;
+            }
+            const ahead = n > unlocked;
+            if (!confirm(
+                'Day ' + n + '을 지금 학습합니다.\n' +
+                (ahead
+                    ? '앞 Day를 끝내지 않아도 됩니다.\n건너뛴 Day는 완료로 기록되지 않습니다.'
+                    : '이 Day를 다시 학습합니다.\n기존 클리어 기록은 유지됩니다.')
+            )) return;
+            localStorage.setItem('trigger_current_day_' + lvl, String(n));
+            localStorage.setItem('trigger_session_' + lvl, '1');
+            if (ahead) localStorage.setItem('trigger_voca_local_authority_' + lvl, '1');
+            if (typeof window.clearBlacktCooldownNotifySchedule === 'function') window.clearBlacktCooldownNotifySchedule();
+            localStorage.removeItem('blackt_cooldown');
+            try { sessionStorage.removeItem('trigger_study_ckpt_v1'); } catch (e) {}
+            location.href = 'study.html';
+        }
+        window.jumpToChosenDay = jumpToChosenDay;
 
         function startDayStudy(day) {
             const currentLevel = localStorage.getItem('trigger_level') || 'middle';
@@ -2469,6 +2519,10 @@
             }
 
             const totalDays = vocaTotalDaysForLevel(currentLevel);
+            const focusDay = parseInt(localStorage.getItem('trigger_current_day_' + currentLevel), 10) || unlockedDay;
+            const pickedDays = readPickedStudyDays(currentLevel);
+            const jumpInput = document.getElementById('jump-day-input');
+            if (jumpInput && totalDays >= 1) jumpInput.max = String(totalDays);
             
             let html = '';
             if (totalDays < 1 && isExtraWordLevel(currentLevel)) {
@@ -2477,8 +2531,16 @@
             for(let i=1; i<=totalDays; i++) {
                 let isReview = vocaIsReviewDayForLevel(currentLevel, i);
                 let dayLabel = isReview ? `Day ${i} (복습)` : `Day ${i}`;
+                if (pickedDays.indexOf(i) >= 0 && i >= unlockedDay) dayLabel += ' · 학습함';
                 
-                if (i < unlockedDay) {
+                if (i === focusDay) {
+                    html += `
+                    <li class="routine-item">
+                        <span class="day-label" style="color: #fff; font-weight: bold;">${dayLabel}</span>
+                        <button class="routine-action-btn active" onclick="startDayStudy(${i})">시작</button>
+                    </li>`;
+                }
+                else if (i < unlockedDay) {
                     html += `
                     <li class="routine-item" style="opacity: 0.6;">
                         <span class="day-label" style="text-decoration: line-through; color: #888;">${dayLabel}</span>
@@ -2487,18 +2549,11 @@
                         </button>
                     </li>`;
                 } 
-                else if (i === unlockedDay) {
-                    html += `
-                    <li class="routine-item">
-                        <span class="day-label" style="color: #fff; font-weight: bold;">${dayLabel}</span>
-                        <button class="routine-action-btn active" onclick="startDayStudy(${i})">시작</button>
-                    </li>`;
-                } 
                 else {
                     html += `
-                    <li class="routine-item" style="opacity: 0.4;">
+                    <li class="routine-item">
                         <span class="day-label">${dayLabel}</span>
-                        <button class="routine-action-btn" style="cursor: not-allowed; background: #222; color: #666; border: 1px solid #444;">🔒 잠김</button>
+                        <button type="button" class="routine-action-btn" style="cursor:pointer; background:#161616; color:#ddd; border:1px solid #555;" onclick="jumpToChosenDay(${i})">학습</button>
                     </li>`;
                 }
             }
@@ -3622,7 +3677,7 @@
     </script>
     <script src="praise-share.js?v=20260721_extraword"></script>
     <script src="admin-unlock.js"></script>
-    <script src="app.js?v=20260810_restart_merge_fix"></script>
+    <script src="app.js?v=20261229_jumpday2"></script>
     <script src="worddata.js"></script>
     <script src="worddata_toeic.js?v=20260721_official"></script>
     <script src="worddata_toeic_note.js?v=20260721_note"></script>
